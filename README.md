@@ -1,93 +1,67 @@
 # SongDrop Socket Server
 
-A WebSocket server for SongDrop application using Socket.IO, handling real-time communication between clients.
+Socket.IO relay for SongDrop's live screens. A browser sends an event and the server passes it on to every connected client, which keeps only the events for its own gig (`concert_id`) or user (`user_id`). WordPress pushes support replies and notifications through `POST /emit`.
 
-## Features
-
-- Real-time communication using Socket.IO
-- CORS configuration for secure connections
-- Health check endpoint
-- Comprehensive error logging
-
-## Setup
-
-### Prerequisites
-
-- Node.js (v14 or higher)
-- npm or yarn
-
-### Installation
+## Run
 
 ```bash
-# Clone the repository
-git clone [repository-url]
-
-# Navigate to the project directory
-cd songdrop-socket-server
-
-# Install dependencies
 npm install
+npm run dev     # nodemon
+npm start       # production
 ```
 
-### Configuration
+Needs Node 18 or newer (the server runs Node 20).
 
-Create a `.env` file in the root directory with the following variables:
+## Configuration (`.env`, not in git)
 
-```
-PORT=3001
-CORS_ALLOWED_ORIGINS=http://localhost:3000,https://songdrop.felixandfingers.com/,https://socket.felixandfingers.com,wss://socket.felixandfingers.com,ws://socket.felixandfingers.com
-```
+| Name | What it is |
+|---|---|
+| `HTTP_PORT` (or `PORT`) | Port to listen on. Default 3000. |
+| `SOCKET_PATH` | Socket.IO path. Default `/sd-socket/`. LiteSpeed serves dotted paths such as `/socket.io/` as files, so the path has no dot. |
+| `SOCKET_KEY` | Shared secret for `POST /emit`. When it is set, requests without a matching `x-socket-key` header get 401. WordPress sends the same value from `SD_SOCKET_KEY`, so set it on both sides together, WordPress first. |
 
-Adjust the `CORS_ALLOWED_ORIGINS` as needed for your environment.
+Allowed browser origins are listed in `index.js` (`allowedOrigins`).
 
-## Running the Server
+## Endpoints
 
-### Development Mode
+- `GET /`: plain text check.
+- `GET /health`: status, uptime, connection count, socket path.
+- `POST /emit` `{ event, data }`: WordPress only. Allowed events are `support-update-res` and `notification-res`.
+
+## Events relayed
+
+| Client sends | Everyone receives |
+|---|---|
+| `guest-request` | `update-songs` |
+| `refresh-songs` | `refresh-songs-req` |
+| `sent-by-player-req` | `sent-by-player-res` |
+| `play-song-req` | `play-song-res` |
+| `refund-song-req` | `refund-song-res` |
+| `substitute-song-req` | `substitute-song-res` |
+| `end-concert-req` | `end-concert-res` |
+| `concert-update` | `concert-update-res` |
+| `credits-info-req` | `credits-info-res` |
+| `test-req` | `test-res` |
+| `send-admin-reg-req` | `send-admin-reg-res` |
+| `phrase-req` | `phrase-res` |
+| `stop-song-req` | `stop-song-res` |
+| `option-update-req` | `option-update-res` |
+| `event-type-update-req` | `event-type-update-res` |
+| `community-update-req` | `community-update-res` |
+
+The server sends `welcome` on connect.
+
+## Deploy
 
 ```bash
-npm run dev
+npm run deploy
 ```
 
-### Production Mode
+`deploy.sh` copies the code to `socket-server:/home/socket/live/songdrop-socket-server` (keeping the server's `.env`), runs `npm install --omit=dev`, and restarts it under PM2 as `index`. Then it checks `/`, `/health` and the socket handshake.
 
-```bash
-npm start
-```
+On that server the SSH login sees a different view of `/home/socket` from the PM2 daemon started in August 2025. That daemon runs the app as `songdrop-ws` from `/home/socket/songdrop-socket-server`, the same folder the SSH view calls `live/songdrop-socket-server`, and the SSH `pm2` command cannot reach it. When `deploy.sh` kills the old process, that daemon starts it again on the new code. The `index` entry the script starts under the SSH view's PM2 then finds port 3000 taken and shows "errored". That is expected while `songdrop-ws` is running. Check `/health` (uptime back near zero) to confirm a deploy.
 
-## API Endpoints
+The browser app connects by long-polling only (LiteSpeed does not pass WebSocket upgrades through), so test with `transports: ['polling']`.
 
-- `GET /`: Simple check to verify the server is running
-- `GET /health`: Health check endpoint that returns server status information
-
-## Socket Events
-
-### Server Events (Emitted by the server)
-
-- `welcome`: Sent when a client connects
-- `refresh-songs-req`: Broadcast to all clients to refresh songs
-- `update-songs`: Broadcast to update songs
-- `sent-by-player-res`: Response to player requests
-- `play-song-res`: Response to play song requests
-- `refund-song-res`: Response to refund song requests
-- `substitute-song-res`: Response to substitute song requests
-
-### Client Events (Listened by the server)
-
-- `refresh-songs`: Request to refresh songs
-- `guest-request`: Guest song request
-- `sent-by-player-req`: Request sent by player
-- `play-song-req`: Request to play a song
-- `refund-song-req`: Request to refund a song
-- `substitute-song-req`: Request to substitute a song
-
-## Troubleshooting
-
-### Common Issues
-
-1. **CORS Errors**: Ensure the client origin is included in the `CORS_ALLOWED_ORIGINS` environment variable.
-2. **Connection Failures**: Check network connectivity and firewall settings.
-3. **WebSocket Failures**: Some networks might block WebSocket connections. The server falls back to polling in such cases.
-
-## License
-
-ISC
+- Production: https://socket.felixandfingers.com (`/health`)
+- Staging: Render, `songdrop-socket-server-10tb.onrender.com`
